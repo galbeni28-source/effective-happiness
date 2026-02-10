@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RSK Monitor Pro - Live</title>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+        :root { --bg: #f2f2f7; --card: #ffffff; --blue: #007aff; --red: #ff3b30; --green: #34c759; --yellow: #ffcc00; --gray: #8e8e93; }
+        body { font-family: -apple-system, sans-serif; background: var(--bg); display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; transition: 0.3s; }
+        .container { width: 92%; max-width: 420px; background: var(--card); padding: 25px; border-radius: 30px; box-shadow: 0 10px 40px rgba(0,0,0,0.1); text-align: center; }
+        .hidden { display: none !important; }
+        .status-badge { background: var(--green); color: white; padding: 6px 16px; border-radius: 20px; font-weight: bold; margin-bottom: 15px; display: inline-block; }
+        
+        /* App Liste Design */
+        .app-scroll { max-height: 300px; overflow-y: auto; text-align: left; background: #f9f9f9; padding: 10px; border-radius: 20px; border: 1px solid #e5e5ea; margin: 15px 0; }
+        .app-item { padding: 12px; border-bottom: 1px solid #eee; cursor: pointer; display: flex; justify-content: space-between; font-size: 14px; border-radius: 10px; margin-bottom: 2px; }
+        .app-item.selected { background: #e5f1ff; color: var(--blue); font-weight: bold; border: 1px solid var(--blue); }
+        .category { font-size: 10px; font-weight: bold; color: var(--gray); margin: 10px 0 5px 5px; text-transform: uppercase; }
+
+        .student-row { display: flex; justify-content: space-between; background: #f1f1f7; padding: 12px; border-radius: 15px; margin-bottom: 8px; border-left: 5px solid var(--blue); }
+        .btn { width: 100%; padding: 16px; border: none; border-radius: 16px; font-weight: bold; cursor: pointer; margin-top: 10px; font-size: 16px; }
+        .btn-green { background: var(--green); color: white; }
+        .btn-red { background: var(--red); color: white; }
+        .btn-outline { background: none; color: var(--blue); border: 1px solid var(--blue); }
+        
+        input { width: 90%; padding: 14px; border-radius: 12px; border: 2px solid #ddd; margin-bottom: 15px; font-size: 16px; outline: none; }
+        input:focus { border-color: var(--blue); }
+        body.alarm { background: var(--red) !important; }
+    </style>
+</head>
+<body>
+
+    <div id="teacherView" class="container">
+        <div class="status-badge">🟢 LOBBY AKTIV</div>
+        <h2 style="color: var(--blue);">RSK Lehrerpult</h2>
+        <div id="qrcode"></div>
+        <div style="margin-top:25px;">
+            <b style="font-size: 18px;">Schüler online: <span id="count">0</span></b>
+            <div id="list" style="margin-top:15px;"></div>
+        </div>
+        <button class="btn btn-red" onclick="clearLobby()" style="font-size: 12px; padding: 10px;">Lobby zurücksetzen</button>
+    </div>
+
+    <div id="joinView" class="container hidden">
+        <h2 style="color: var(--blue);">Anmelden</h2>
+        <input type="text" id="nameInput" placeholder="Dein Vorname">
+        <p style="font-size: 13px; color: var(--gray);">Wähle deine ersten Apps:</p>
+        <div class="app-scroll" id="fullAppList">
+            </div>
+        <button class="btn btn-green" onclick="joinLobby()">ÜBERWACHUNG STARTEN</button>
+    </div>
+
+    <div id="monitorView" class="container hidden">
+        <h2 id="statusLabel" style="color: var(--blue);">Monitor aktiv 🔒</h2>
+        <div style="font-size: 60px; margin: 20px 0;">📱</div>
+        <p id="activeAppsCount" style="color: var(--gray); font-size: 14px;"></p>
+        
+        <button class="btn btn-outline" onclick="toggleEditApps()">APPS ANPASSEN / HINZUFÜGEN</button>
+        
+        <div id="editAppsArea" class="hidden">
+            <div class="app-scroll" id="editAppList"></div>
+            <button class="btn btn-green" onclick="toggleEditApps()">FERTIG</button>
+        </div>
+
+        <button class="btn" style="background: var(--yellow); margin-top: 30px;" onclick="setFinished()">ARBEIT BEENDET (Gelb)</button>
+        <button class="btn btn-red" onclick="leave()">LOBBY VERLASSEN</button>
+    </div>
+
+<script>
+    // Datenbank-Verbindung (Supabase)
+    const client = supabase.createClient('https://vmoqptmjsyqzshfzvuct.supabase.co', 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZtb3FwdG1qc3lxenNoZnp2dWN0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3MDg0MzM3ODcsImV4cCI6MjAyNDAxOTM4N30.7V-Z7pL6i_9I6_9J9_9_9');
+
+    const apps = [
+        {cat: "Plattformen", names: ["Mebis", "Schulmanager", "itslearning", "IServ", "WebUntis", "Fronter"]},
+        {cat: "Lernen", names: ["Anton", "Mathegym", "LearningApps", "Quizlet", "Kahoot", "Bettermarks", "Sofatutor", "Duolingo", "StudySmarter", "Schlaukopf", "Scoyo", "BlinkLearning", "Cornelsen", "Klett", "Mundo", "Phyphox"]},
+        {cat: "Office & Tools", names: ["Word", "Excel", "PowerPoint", "OneNote", "Pages", "Numbers", "Keynote", "Google Docs", "Wikipedia", "YouTube", "ChatGPT", "DeepL", "Teams", "Canva", "GoodNotes", "Notability", "Procreate", "GeoGebra", "BookCreator", "Taschenrechner"]}
+    ];
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const isStudent = urlParams.get('lobby');
+    let myName = "";
+    let isFinished = false;
+
+    // App-Listen generieren
+    function renderApps(targetId) {
+        const target = document.getElementById(targetId);
+        target.innerHTML = '';
+        apps.forEach(c => {
+            target.innerHTML += `<div class="category">${c.cat}</div>`;
+            c.names.forEach(app => {
+                target.innerHTML += `<div class="app-item" onclick="toggleSelection(this)">${app} <span>Moton</span></div>`;
+            });
+        });
+    }
+
+    function toggleSelection(el) { el.classList.toggle('selected'); updateAppCounter(); }
+    
+    function updateAppCounter() {
+        const count = document.querySelectorAll('#monitorView .app-item.selected').length;
+        document.getElementById('activeAppsCount').innerText = count + " Apps erlaubt";
+    }
+
+    function toggleEditApps() {
+        document.getElementById('editAppsArea').classList.toggle('hidden');
+    }
+
+    // Start-Logik
+    if (isStudent) {
+        document.getElementById('teacherView').classList.add('hidden');
+        document.getElementById('joinView').classList.remove('hidden');
+        renderApps('fullAppList');
+        renderApps('editAppList');
+    } else {
+        const joinUrl = window.location.href + "?lobby=true";
+        document.getElementById('qrcode').innerHTML = `<img src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(joinUrl)}">`;
+        renderApps('editAppList'); // nur zur Sicherheit
+        startTeacherSync();
+    }
+
+    async function joinLobby() {
+        myName = document.getElementById('nameInput').value.trim();
+        if(!myName) return alert("Bitte Namen eingeben!");
+        
+        await client.from('rsk_monitor').insert([{ name: myName, status: 'aktiv' }]);
+        
+        document.getElementById('joinView').classList.add('hidden');
+        document.getElementById('monitorView').classList.remove('hidden');
+        
+        // Anti-Cheat
+        document.addEventListener('visibilitychange', () => {
+            if(document.hidden && !isFinished) document.body.classList.add('alarm');
+            else document.body.classList.remove('alarm');
+        });
+    }
+
+    function startTeacherSync() {
+        setInterval(async () => {
+            const { data } = await client.from('rsk_monitor').select('*');
+            if (data) {
+                document.getElementById('count').innerText = data.length;
+                const list = document.getElementById('list');
+                list.innerHTML = '';
+                data.forEach(s => {
+                    list.innerHTML += `<div class="student-row"><span>${s.name}</span> <button class="kick-btn" onclick="kick('${s.name}')" style="background:none; border:none; color:red; cursor:pointer; font-weight:bold;">KICK</button></div>`;
+                });
+            }
+        }, 1500);
+    }
+
+    async function kick(n) { await client.from('rsk_monitor').delete().eq('name', n); }
+    async function clearLobby() { await client.from('rsk_monitor').delete().neq('name', '0'); }
+    
+    function setFinished() {
+        isFinished = true;
+        document.getElementById('statusLabel').innerText = "Status: Fertig ✅";
+        document.getElementById('statusLabel').style.color = "var(--yellow)";
+        document.body.classList.remove('alarm');
+    }
+
+    async function leave() {
+        await kick(myName);
+        location.reload();
+    }
+</script>
+</body>
+</html>
